@@ -1,75 +1,10 @@
-const sqlite3 = require('sqlite3').verbose();
-const path = require('path');
-const fs = require('fs');
-
-const dbDir = path.join(__dirname);
-if (!fs.existsSync(dbDir)) {
-  fs.mkdirSync(dbDir, { recursive: true });
-}
-
-const dbPath = path.join(dbDir, 'axon.db');
-const db = new sqlite3.Database(dbPath);
-
-function initDb() {
-  db.serialize(() => {
-    // Users table
-    db.run(`
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        username TEXT UNIQUE NOT NULL,
-        email TEXT UNIQUE NOT NULL,
-        password_hash TEXT NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-
-    // Chat Sessions
-    db.run(`
-      CREATE TABLE IF NOT EXISTS chat_sessions (
-        id TEXT PRIMARY KEY,
-        user_id TEXT,
-        title TEXT NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-      )
-    `);
-
-    // Messages
-    db.run(`
-      CREATE TABLE IF NOT EXISTS messages (
-        id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        role TEXT NOT NULL,
-        text TEXT NOT NULL,
-        has_stock_analysis INTEGER DEFAULT 0,
-        stock_data TEXT,
-        has_document INTEGER DEFAULT 0,
-        doc_info TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (session_id) REFERENCES chat_sessions (id) ON DELETE CASCADE
-      )
-    `);
-
-    // Uploaded Documents Metadata
-    db.run(`
-      CREATE TABLE IF NOT EXISTS uploaded_documents (
-        id TEXT PRIMARY KEY,
-        session_id TEXT,
-        user_id TEXT,
-        filename TEXT NOT NULL,
-        original_name TEXT NOT NULL,
-        mime_type TEXT NOT NULL,
-        extracted_text TEXT NOT NULL,
-        char_count INTEGER NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      )
-    `);
-  });
-
-  console.log('✅ AXON SQLite Database initialized at:', dbPath);
-}
-
-initDb();
-
-module.exports = db;
+const mongoose = require('mongoose');
+const { Schema } = mongoose;
+const userSchema = new Schema({ id: {type:String,unique:true,required:true}, username:{type:String,required:true}, usernameKey:{type:String,unique:true,required:true}, email:{type:String,unique:true,required:true}, password_hash:{type:String,required:true,select:false} },{timestamps:true});
+const messageSchema = new Schema({ id:String, role:{type:String,enum:['user','assistant']},text:String,stockData:Schema.Types.Mixed,docInfo:Schema.Types.Mixed,timestamp:Date },{_id:false});
+const sessionSchema = new Schema({id:{type:String,unique:true,required:true},user_id:{type:String,index:true,required:true},title:String,messages:[messageSchema]},{timestamps:{createdAt:'created_at',updatedAt:'updated_at'}});
+sessionSchema.index({user_id:1,updated_at:-1});
+const docSchema = new Schema({id:{type:String,unique:true,required:true},user_id:{type:String,index:true,required:true},session_id:String,originalName:String,text:String,type:String,charCount:Number},{timestamps:true});
+const User=mongoose.model('User',userSchema), Session=mongoose.model('Session',sessionSchema), Document=mongoose.model('Document',docSchema);
+async function connect(){if(!process.env.MONGODB_URI)throw Error('MONGODB_URI is required');await mongoose.connect(process.env.MONGODB_URI,{serverSelectionTimeoutMS:10000});await Promise.all([User.init(),Session.init(),Document.init()]);}
+module.exports={connect,User,Session,Document,mongoose};
