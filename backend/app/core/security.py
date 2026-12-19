@@ -1,4 +1,7 @@
 import secrets
+import os
+import uuid
+from fastapi import Header
 import hashlib
 from typing import Optional
 from fastapi import HTTPException, Security, status
@@ -96,9 +99,22 @@ def verify_api_key(
             }
         )
 
+    cursor.execute('BEGIN IMMEDIATE')
+    cursor.execute("SELECT COUNT(*) FROM usage_logs WHERE api_key_id=? AND date(created_at)=date('now') AND endpoint='quota'", (key_record['id'],))
+    if cursor.fetchone()[0] >= key_record['daily_limit']:
+        conn.rollback()
+        conn.close()
+        raise HTTPException(status_code=429, detail='Daily API limit reached')
+    cursor.execute("INSERT INTO usage_logs (id,request_id,api_key_id,endpoint,status_code,latency_ms) VALUES (?,?,?,?,?,?)",(str(uuid.uuid4()),str(uuid.uuid4()),key_record['id'],'quota',0,0))
     # Update last_used_at timestamp
     cursor.execute("UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?", (key_record["id"],))
     conn.commit()
     conn.close()
 
     return dict(key_record)
+
+
+def require_admin(x_admin_token: str = Header(default="")):
+    expected = os.getenv("AXON_ADMIN_TOKEN", "")
+    if len(expected) < 32 or not secrets.compare_digest(x_admin_token, expected):
+        raise HTTPException(status_code=403, detail="Admin authorization required")

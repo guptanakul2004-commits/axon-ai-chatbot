@@ -1,0 +1,21 @@
+require('dotenv').config();
+const {test,before,after}=require('node:test');
+const assert=require('node:assert/strict');
+const request=require('supertest');
+process.env.JWT_SECRET='test-only-secret-for-automated-testing-12345';
+const {app}=require('../server');
+const {connect,mongoose}=require('../db/init');
+const {randomUUID}=require('crypto');
+let a,b,id;
+before(async()=>{if(!process.env.MONGODB_URI?.endsWith('/axon_test'))throw Error('Use isolated axon_test database');await connect();});
+after(async()=>{if(mongoose.connection.readyState===1)await mongoose.disconnect();});
+test('Session access is private and guests are rejected',async()=>{
+ const register=async()=>{const username='test_'+randomUUID().slice(0,12);const r=await request(app).post('/api/auth/register').send({username,email:username+'@example.test',password:'test-password-123'});assert.equal(r.status,201);return 'Bearer '+r.body.token;};
+ a=await register();b=await register();const created=await request(app).post('/api/sessions').set('Authorization',a).send({title:'private'});assert.equal(created.status,201);id=created.body.id;
+ assert.equal((await request(app).get('/api/sessions/'+id)).status,401);
+ assert.equal((await request(app).get('/api/sessions/'+id).set('Authorization',b)).status,404);
+ assert.equal((await request(app).delete('/api/sessions/'+id).set('Authorization',b)).status,404);
+ assert.equal((await request(app).delete('/api/sessions/'+id+'/clear').set('Authorization',b)).status,404);
+ assert.equal((await request(app).get('/api/sessions/'+id).set('Authorization',a)).status,200);
+ assert.equal((await request(app).delete('/api/sessions/'+id).set('Authorization',a)).status,200);
+});

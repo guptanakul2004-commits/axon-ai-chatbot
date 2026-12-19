@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.core.database import get_db
-from app.core.security import generate_api_key, verify_api_key
+from app.core.security import generate_api_key, verify_api_key, require_admin
 from app.services.axon_model import call_axon_model
 
 api_v1_router = APIRouter()
@@ -58,7 +58,7 @@ def system_status():
 # --- API KEY MANAGEMENT ENDPOINTS ---
 
 @api_v1_router.post("/keys/create", tags=["API Keys"])
-def create_developer_key(req: CreateKeyRequest):
+def create_developer_key(req: CreateKeyRequest, _: None = Depends(require_admin)):
     """
     Generate a new AXON Developer API Key (`axon_live_...`).
     Save the returned key securely — it will not be displayed again.
@@ -90,7 +90,7 @@ def create_developer_key(req: CreateKeyRequest):
     }
 
 @api_v1_router.get("/keys/list", tags=["API Keys"])
-def list_developer_keys():
+def list_developer_keys(_: None = Depends(require_admin)):
     """List all registered API keys and metadata (hashes and raw secrets are not exposed)."""
     conn = get_db()
     cursor = conn.cursor()

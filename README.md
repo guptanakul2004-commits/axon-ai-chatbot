@@ -1,92 +1,19 @@
-# AXON - AI Conversational & Analytical Platform
+# AXON — MERN Conversational & Analytical Platform
 
-**AXON** is a full-stack AI-powered conversational application featuring JWT authentication, document text extraction (PDF, DOCX, TXT, CSV) for context-aware chat, rule-based stock technical analysis, and a glassmorphic interface.
+React/Vite frontend, Express/Node REST API and MongoDB/Mongoose for users, private chat sessions and document metadata. A separate optional FastAPI developer API still uses its own SQLite API-key store (not chat data).
 
----
+## Setup (local)
+1. Install Node 22 and run MongoDB locally, or create an Atlas database.
+2. In backend, copy .env.example to .env, set MONGODB_URI, generate JWT_SECRET with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`, set OPENROUTER_API_KEY and CORS_ORIGINS.
+3. Run `npm install` and `npm start` in backend. The old SQLite chat database is not automatically migrated; retain its backup.
+4. In frontend copy .env.example to .env, run `npm ci` then `npm run dev`.
+5. Create a new account; guest chat and document uploads are intentionally disabled to isolate private data.
 
-## 🌟 Key Features
+## Deployment
+Deploy the backend Dockerfile to a Node/container host with a private MongoDB URI and environment secrets. Set CORS_ORIGINS to the precise frontend origin. Build frontend with VITE_API_URL pointing to the HTTPS API host; publish dist to gh-pages. GitHub Pages cannot execute Node. Do not deploy without validating login, chat, ownership and upload limits. No production URL or credentials are assumed.
 
-1. **AXON Glassmorphic Chat Interface**:
-   - Translucent space theme (`#060911` with indigo/purple glow).
-   - Sidebar drawer with multi-session history, persona selector, and stock lookup tool.
-   - Formatted Markdown response bubbles with 1-click code copying and timestamps.
-   - Quick prompt cards on new conversation screens.
+## Testing
+Run backend npm test with MONGODB_URI pointing to a disposable database named axon_test. CI starts MongoDB and builds React. Run npm install to regenerate the backend lockfile after dependency changes. Run npm audit and review advisories before release.
 
-2. **Document Processing & Context Extraction**:
-   - Supports **PDF**, **DOCX**, **TXT**, and **CSV** document uploads.
-   - Server-side text extraction engine automatically supplies file content as context for AI prompts.
-
-3. **Stock Technical Analysis Engine**:
-   - Stock quote & historical data retrieval via Yahoo Finance API.
-   - Rule-based technical indicators: **RSI (14)**, **SMA-20**, **SMA-50**, **MACD**.
-   - Rule-based Technical Verdict (**Strong Buy / Buy / Neutral / Sell / Strong Sell**) with reasoning.
-   - Embedded interactive Stock Cards rendered directly inside chat bubbles.
-
-4. **JWT Authentication & Route Protection**:
-   - User registration and login with password hashing (`bcrypt`).
-   - SQLite database (`axon.db`) storing user accounts, chat sessions, messages, and uploaded document metadata.
-   - Guest session fallback support.
-
----
-
-## 🏗 Project Architecture
-
-```
-axon-ai-chatbot/
-├── backend/
-│   ├── db/
-│   │   ├── init.js          # SQLite database schema initializer
-│   │   └── axon.db          # Database file (Users, Sessions, Messages, Docs)
-│   ├── middleware/
-│   │   └── auth.js          # JWT authentication middleware
-│   ├── services/
-│   │   ├── docParser.js     # PDF, DOCX, TXT, CSV text extraction
-│   │   ├── stockAnalyzer.js # Yahoo Finance API, RSI, SMA, MACD & Signals
-│   │   └── aiService.js     # OpenRouter / Gemini API integration
-│   ├── server.js            # Express API server entrypoint
-│   └── package.json
-└── frontend/
-    ├── src/
-    │   ├── components/
-    │   │   ├── AuthModal.jsx
-    │   │   ├── ChatMessage.jsx
-    │   │   ├── DocumentUploader.jsx
-    │   │   ├── Header.jsx
-    │   │   ├── Sidebar.jsx
-    │   │   └── StockWidget.jsx
-    │   ├── App.jsx
-    │   ├── App.css
-    │   └── main.jsx
-    ├── package.json
-    └── vite.config.js
-```
-
----
-
-## 🚀 Quick Start Guide
-
-### 1. Run Backend Server (Port 5000)
-```powershell
-cd backend
-npm install
-node server.js
-```
-
-### 2. Run Frontend Web App (Port 5173)
-```powershell
-cd frontend
-npm install
-npm run dev
-```
-
-Open `http://localhost:5173` in your browser to launch **AXON**.
-
-### 3. Run AXON Developer API Platform & Swagger (Port 8000)
-```powershell
-cd backend
-py run_api.py
-```
-
-- **Interactive Swagger Documentation**: `http://localhost:8000/docs`
-- **ReDoc Documentation**: `http://localhost:8000/redoc`
-- **Health Check**: `http://localhost:8000/api/v1/health`
+## Status
+Candidate MERN migration, not yet a verified live backend. Optional FastAPI is not included in the Docker deployment; set a distinct AXON_ADMIN_TOKEN before enabling it. Charges and provider availability apply to LLM calls; stock signals are illustrative, not investment advice.
