@@ -6,7 +6,8 @@ import ChatMessage from './components/ChatMessage';
 import DocumentUploader from './components/DocumentUploader';
 import AuthModal from './components/AuthModal';
 
-const API_BASE = 'http://localhost:5000';
+const API_BASE = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000' : '')).replace(/\/$/, '');
+const authHeaders = () => ({ Authorization: `Bearer ${sessionStorage.getItem('axon_token') || ''}` });
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -14,6 +15,7 @@ export default function App() {
   const [isUploaderOpen, setIsUploaderOpen] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [activeDoc, setActiveDoc] = useState(null);
@@ -32,7 +34,7 @@ export default function App() {
 
   // Check auth user on mount
   useEffect(() => {
-    const token = localStorage.getItem('axon_token');
+    const token = sessionStorage.getItem('axon_token');
     if (token) {
       fetch(`${API_BASE}/api/auth/me`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -42,7 +44,7 @@ export default function App() {
           if (data && data.user) {
             setUser(data.user);
           } else {
-            localStorage.removeItem('axon_token');
+            sessionStorage.removeItem('axon_token');
           }
         })
         .catch(() => {});
@@ -51,9 +53,10 @@ export default function App() {
 
   // Fetch session history
   const fetchSessions = useCallback(async () => {
-    const token = localStorage.getItem('axon_token');
+    const token = sessionStorage.getItem('axon_token');
+    if (!token || !API_BASE) { setSessions([]); return; }
     try {
-      const res = await fetch(`${API_BASE}/api/sessions`, {
+      const res = await fetch(`${API_BASE}/api/sessions?persona=${encodeURIComponent(persona)}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (res.ok) {
@@ -63,7 +66,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to load AXON sessions:', err);
     }
-  }, []);
+  }, [persona]);
 
   useEffect(() => {
     fetchSessions();
@@ -72,10 +75,12 @@ export default function App() {
   // Load specific session messages
   const loadSessionMessages = async (sessionId) => {
     try {
-      const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`);
+      const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`, {headers: authHeaders()});
       if (res.ok) {
         const data = await res.json();
         setActiveSessionId(sessionId);
+        if (data.persona) setPersona(data.persona);
+        setActiveDoc(null);
         setMessages(
           data.messages && data.messages.length > 0
             ? data.messages
@@ -91,9 +96,20 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
+  // Each persona has its own session list and conversation workspace.
+  const handlePersonaChange = (nextPersona) => {
+    if (nextPersona === persona) return;
+    setPersona(nextPersona);
+    setActiveSessionId(null);
+    setActiveDoc(null);
+    setMessages([{ role: 'assistant', text: `You are now in ${nextPersona} workspace. Start a new conversation or open one of its saved chats.` }]);
+    setSidebarOpen(false);
+  };
+
   // Create New Chat
   const handleNewChat = async () => {
-    const token = localStorage.getItem('axon_token');
+    if (!user) { setIsAuthOpen(true); return; }
+    const token = sessionStorage.getItem('axon_token');
     try {
       const res = await fetch(`${API_BASE}/api/sessions`, {
         method: 'POST',
@@ -101,7 +117,7 @@ export default function App() {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ title: 'New Chat' })
+        body: JSON.stringify({ title: 'New Chat', persona })
       });
       if (res.ok) {
         const newSess = await res.json();
@@ -128,7 +144,7 @@ export default function App() {
 
     try {
       const res = await fetch(`${API_BASE}/api/sessions/${activeSessionId}/clear`, {
-        method: 'DELETE'
+        method: 'DELETE', headers: authHeaders()
       });
       if (res.ok) {
         setMessages([
@@ -145,7 +161,7 @@ export default function App() {
   const handleDeleteSession = async (sessionId) => {
     try {
       const res = await fetch(`${API_BASE}/api/sessions/${sessionId}`, {
-        method: 'DELETE'
+        method: 'DELETE', headers: authHeaders()
       });
       if (res.ok) {
         if (activeSessionId === sessionId) {
@@ -166,6 +182,8 @@ export default function App() {
   const sendMessage = async (customText = null, overrideStockSymbol = null) => {
     const text = (customText || input).trim();
     if (!text || loading) return;
+    if (!user) { setIsAuthOpen(true); return; }
+    if (!API_BASE) { setMessages(prev => [...prev,{role:'assistant',text:'Backend deployment URL is not configured.'}]); return; }
 
     const newMessages = [
       ...messages,
@@ -181,7 +199,7 @@ export default function App() {
     setInput('');
     setLoading(true);
 
-    const token = localStorage.getItem('axon_token');
+    const token = sessionStorage.getItem('axon_token');
 
     try {
       const res = await fetch(`${API_BASE}/api/chat`, {
@@ -224,7 +242,7 @@ export default function App() {
         ...prev,
         {
           role: 'assistant',
-          text: `⚠️ AXON Connection Error: ${err.message}. Please verify backend running on port 5000.`,
+          text: `⚠️ AXON Connection Error: ${err.message}. Please verify the configured backend URL and sign-in.`,
           timestamp: new Date().toISOString()
         }
       ]);
@@ -246,12 +264,12 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('axon_token');
+    sessionStorage.removeItem('axon_token');
     setUser(null);
     setActiveSessionId(null);
     setActiveDoc(null);
     setMessages([
-      { role: 'assistant', text: 'You have logged out. Continuing in Guest session mode.' }
+      { role: 'assistant', text: 'You have logged out. Sign in to access private chats.' }
     ]);
   };
 
@@ -273,7 +291,7 @@ export default function App() {
   const quickActions = [
     { title: '📈 Stock Analysis', prompt: 'Analyze technical indicators for AAPL stock.' },
     { title: '📄 Document QA', prompt: 'I want to attach a PDF document and summarize key points.' },
-    { title: '💻 Code Generation', prompt: 'Write a Node.js REST API with Express and SQLite.' },
+    { title: '💻 Code Generation', prompt: 'Write a Node.js REST API with Express and MongoDB.' },
     { title: '📊 Technical Signals', prompt: 'Explain how RSI, SMA-20, and MACD generate buy/sell signals.' }
   ];
 
@@ -291,7 +309,8 @@ export default function App() {
         onClearHistory={handleClearHistory}
         onDeleteSession={handleDeleteSession}
         persona={persona}
-        setPersona={setPersona}
+        onPersonaChange={handlePersonaChange}
+        isCollapsed={sidebarCollapsed}
         user={user}
         onOpenAuth={() => setIsAuthOpen(true)}
         onLogout={handleLogout}
@@ -300,7 +319,10 @@ export default function App() {
 
       <div className="chat-main">
         <Header
-          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          onToggleSidebar={() => {
+            if (window.matchMedia('(max-width: 768px)').matches) setSidebarOpen(v => !v);
+            else setSidebarCollapsed(v => !v);
+          }}
           activeSessionTitle={activeTitle}
           persona={persona}
           user={user}
@@ -339,7 +361,7 @@ export default function App() {
                   className="quick-prompt-card"
                   onClick={() => {
                     if (q.title.includes('Document')) {
-                      setIsUploaderOpen(true);
+                      user ? setIsUploaderOpen(true) : setIsAuthOpen(true);
                     } else {
                       sendMessage(q.prompt);
                     }
@@ -367,7 +389,7 @@ export default function App() {
           <div className="chat-input-row">
             <button
               className="attach-btn"
-              onClick={() => setIsUploaderOpen(true)}
+              onClick={() => user ? setIsUploaderOpen(true) : setIsAuthOpen(true)}
               title="Attach PDF, DOCX, TXT, CSV file"
             >
               📎
@@ -404,7 +426,7 @@ export default function App() {
       <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
-        onAuthSuccess={(userData) => setUser(userData)}
+        onAuthSuccess={(userData) => {setUser(userData);setActiveSessionId(null);setActiveDoc(null);setMessages([{role:'assistant',text:'Signed in. Start a private chat.'}]);}}
         API_BASE={API_BASE}
       />
     </div>

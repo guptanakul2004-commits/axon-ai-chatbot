@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     DEFAULT_MODEL: str = os.getenv("DEFAULT_MODEL", "openai/gpt-4o-mini")
     
     # Security & Storage
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "change-me-in-env")
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "")
     DATABASE_PATH: str = os.getenv(
         "DATABASE_PATH",
         os.path.abspath(os.path.join(os.path.dirname(__file__), "../../db/axon.db"))

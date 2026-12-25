@@ -19,6 +19,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, API_BASE }) 
     const payload = isLogin ? { username, password } : { username, email, password };
 
     try {
+      if (!API_BASE) throw new Error('Backend URL is not configured.');
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -30,7 +31,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, API_BASE }) 
         throw new Error(data.error || 'Authentication failed');
       }
 
-      localStorage.setItem('axon_token', data.token);
+      sessionStorage.setItem('axon_token', data.token);
       onAuthSuccess(data.user, data.token);
       onClose();
       setUsername('');
@@ -88,7 +89,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess, API_BASE }) 
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
-              minLength={6}
+              minLength={isLogin ? 1 : 10}
             />
           </div>
 

@@ -68,7 +68,7 @@ async function generateAiResponse({ message, history = [], docContext = null, st
           try {
             if (res.statusCode < 200 || res.statusCode >= 300) {
               // Return graceful fallback response
-              return resolve(`I received your request: "${message}". (OpenRouter API status ${res.statusCode}: ${body})`);
+              return reject(new Error("AI provider unavailable"));
             }
             const data = JSON.parse(body);
             if (data.choices && data.choices[0] && data.choices[0].message) {
@@ -77,19 +77,19 @@ async function generateAiResponse({ message, history = [], docContext = null, st
               resolve(`I processed your input, but received no content from the AI model.`);
             }
           } catch (err) {
-            resolve(`Processed query: "${message}". (JSON parse issue)`);
+            reject(new Error("Invalid provider response"));
           }
         });
       }
     );
 
     req.on('error', (err) => {
-      resolve(`[AXON Fallback Assistant]: I encountered a network connection issue: ${err.message}. Here is a response to: "${message}".`);
+      reject(new Error("Provider connection failed"));
     });
 
     req.on('timeout', () => {
       req.destroy();
-      resolve(`[AXON Fallback Assistant]: The request timed out. Please try asking again.`);
+      reject(new Error("Provider timeout"));
     });
 
     req.write(postData);

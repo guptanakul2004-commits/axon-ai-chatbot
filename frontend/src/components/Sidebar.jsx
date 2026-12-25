@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 
 export default function Sidebar({
   isOpen,
+  isCollapsed,
   onClose,
   sessions,
   activeSessionId,
@@ -10,7 +11,7 @@ export default function Sidebar({
   onClearHistory,
   onDeleteSession,
   persona,
-  setPersona,
+  onPersonaChange,
   user,
   onOpenAuth,
   onLogout,
@@ -37,7 +38,7 @@ export default function Sidebar({
   return (
     <>
       {isOpen && <div className="sidebar-backdrop" onClick={onClose} />}
-      <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
+      <aside className={`sidebar ${isOpen ? 'open' : ''} ${isCollapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand">
           <div className="axon-logo">A</div>
           <div className="brand-text">
@@ -74,7 +75,8 @@ export default function Sidebar({
               <button
                 key={p.id}
                 className={`persona-card ${persona === p.id ? 'active' : ''}`}
-                onClick={() => setPersona(p.id)}
+                aria-pressed={persona === p.id}
+                onClick={() => onPersonaChange(p.id)}
               >
                 <div className="persona-name">{p.label}</div>
                 <div className="persona-desc">{p.desc}</div>

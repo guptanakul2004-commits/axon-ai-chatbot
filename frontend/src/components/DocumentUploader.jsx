@@ -9,7 +9,7 @@ export default function DocumentUploader({ API_BASE, onDocumentProcessed, onClos
   const handleFileUpload = async (file) => {
     if (!file) return;
 
-    const allowed = ['.pdf', '.docx', '.doc', '.txt', '.csv'];
+    const allowed = ['.pdf', '.docx', '.txt', '.csv'];
     const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
 
     if (!allowed.includes(ext)) {
@@ -23,7 +23,7 @@ export default function DocumentUploader({ API_BASE, onDocumentProcessed, onClos
     const formData = new FormData();
     formData.append('file', file);
 
-    const token = localStorage.getItem('axon_token');
+    const token = sessionStorage.getItem('axon_token');
 
     try {
       const res = await fetch(`${API_BASE}/api/document/upload`, {
@@ -41,9 +41,9 @@ export default function DocumentUploader({ API_BASE, onDocumentProcessed, onClos
       onDocumentProcessed({
         id: data.id,
         originalName: data.filename,
-        text: data.extractedText || data.text || data.preview,
+        text: data.preview,
         preview: data.preview,
-        fullText: data.extractedText || data.text,
+        
         charCount: data.charCount,
         type: data.type
       });
@@ -89,7 +89,7 @@ export default function DocumentUploader({ API_BASE, onDocumentProcessed, onClos
             type="file"
             ref={fileInputRef}
             style={{ display: 'none' }}
-            accept=".pdf,.docx,.doc,.txt,.csv"
+            accept=".pdf,.docx,.txt,.csv"
             onChange={(e) => e.target.files && handleFileUpload(e.target.files[0])}
           />
           <div className="dropzone-icon">📄</div>

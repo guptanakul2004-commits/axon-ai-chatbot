@@ -1,299 +1,72 @@
 require('dotenv').config();
-const express = require('express');
-const cors = require('cors');
-const path = require('path');
-const fs = require('fs');
-const multer = require('multer');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const { randomUUID: uuidv4 } = require('crypto');
-
-const db = require('./db/init');
-const { JWT_SECRET, authenticateToken, requireAuth } = require('./middleware/auth');
-const { parseDocument } = require('./services/docParser');
-const { analyzeStock } = require('./services/stockAnalyzer');
-const { generateAiResponse } = require('./services/aiService');
-
-const app = express();
-const PORT = process.env.PORT || 5000;
-
-app.use(cors());
-app.use(express.json());
-
-// Setup Multer for document uploads
-const uploadDir = path.join(__dirname, 'uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + path.extname(file.originalname));
-  }
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 10 * 1024 * 1024 } // 10 MB limit
-});
-
-// --- AUTH ENDPOINTS ---
-app.post('/api/auth/register', async (req, res) => {
-  const { username, email, password } = req.body;
-  if (!username || !email || !password) {
-    return res.status(400).json({ error: 'Username, email, and password are required.' });
-  }
-
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
-  }
-
-  const cleanEmail = email.toLowerCase().trim();
-  const cleanUsername = username.trim();
-
-  db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)', [cleanUsername, cleanEmail], async (err, row) => {
-    if (err) return res.status(500).json({ error: 'Database error.' });
-    if (row) return res.status(409).json({ error: 'Username or email already registered.' });
-
-    const userId = uuidv4();
-    const passwordHash = await bcrypt.hash(password, 10);
-
-    db.run(
-      'INSERT INTO users (id, username, email, password_hash) VALUES (?, ?, ?, ?)',
-      [userId, cleanUsername, cleanEmail, passwordHash],
-      function (insertErr) {
-        if (insertErr) return res.status(500).json({ error: 'Failed to create user.' });
-
-        const token = jwt.sign({ id: userId, username: cleanUsername, email: cleanEmail }, JWT_SECRET, { expiresIn: '7d' });
-        res.status(201).json({
-          token,
-          user: { id: userId, username: cleanUsername, email: cleanEmail }
-        });
-      }
-    );
-  });
-});
-
-app.post('/api/auth/login', (req, res) => {
-  const { username, password } = req.body;
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Username/email and password required.' });
-  }
-
-  const query = username.includes('@') ? 'SELECT * FROM users WHERE LOWER(email) = LOWER(?)' : 'SELECT * FROM users WHERE LOWER(username) = LOWER(?)';
-  const val = username.trim();
-
-  db.get(query, [val], async (err, user) => {
-    if (err) return res.status(500).json({ error: 'Database error.' });
-    if (!user) return res.status(401).json({ error: 'Invalid username/email or password.' });
-
-    const match = await bcrypt.compare(password, user.password_hash);
-    if (!match) return res.status(401).json({ error: 'Invalid username/email or password.' });
-
-    const token = jwt.sign({ id: user.id, username: user.username, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
-    res.json({
-      token,
-      user: { id: user.id, username: user.username, email: user.email }
-    });
-  });
-});
-
-app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ user: req.user });
-});
-
-// --- DOCUMENT PROCESSING ENDPOINT ---
-app.post('/api/document/upload', authenticateToken, upload.single('file'), async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'No file uploaded.' });
-  }
-
-  try {
-    const parsed = await parseDocument(req.file.path, req.file.originalname);
-    const docId = uuidv4();
-    const userId = req.user ? req.user.id : null;
-    const sessionId = req.body.session_id || null;
-
-    db.run(
-      `INSERT INTO uploaded_documents (id, session_id, user_id, filename, original_name, mime_type, extracted_text, char_count) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [docId, sessionId, userId, req.file.filename, req.file.originalname, req.file.mimetype, parsed.text, parsed.charCount]
-    );
-
-    res.json({
-      id: docId,
-      filename: req.file.originalname,
-      charCount: parsed.charCount,
-      type: parsed.type,
-      preview: parsed.text.slice(0, 300) + (parsed.text.length > 300 ? '...' : ''),
-      extractedText: parsed.text,
-      text: parsed.text
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// --- STOCK ANALYSIS ENDPOINT ---
-app.get('/api/stock/analyze', async (req, res) => {
-  const symbol = req.query.symbol;
-  if (!symbol) {
-    return res.status(400).json({ error: 'Stock symbol parameter required (e.g. ?symbol=AAPL).' });
-  }
-
-  try {
-    const analysis = await analyzeStock(symbol);
-    res.json(analysis);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// --- CHAT SESSIONS & HISTORY ---
-app.get('/api/sessions', authenticateToken, (req, res) => {
-  const userId = req.user ? req.user.id : null;
-  const sql = userId
-    ? 'SELECT * FROM chat_sessions WHERE user_id = ? ORDER BY updated_at DESC'
-    : 'SELECT * FROM chat_sessions WHERE user_id IS NULL ORDER BY updated_at DESC';
-
-  db.all(sql, userId ? [userId] : [], (err, rows) => {
-    if (err) return res.status(500).json({ error: 'Failed to load sessions.' });
-    res.json({ sessions: rows || [] });
-  });
-});
-
-app.post('/api/sessions', authenticateToken, (req, res) => {
-  const userId = req.user ? req.user.id : null;
-  const title = (req.body.title || 'New Chat').trim();
-  const sessionId = uuidv4();
-
-  db.run(
-    'INSERT INTO chat_sessions (id, user_id, title) VALUES (?, ?, ?)',
-    [sessionId, userId, title],
-    function (err) {
-      if (err) return res.status(500).json({ error: 'Failed to create chat session.' });
-      res.status(201).json({ id: sessionId, title, created_at: new Date().toISOString() });
-    }
-  );
-});
-
-app.get('/api/sessions/:id', (req, res) => {
-  const sessionId = req.params.id;
-  db.all('SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC', [sessionId], (err, rows) => {
-    if (err) return res.status(500).json({ error: 'Failed to load messages.' });
-    const messages = (rows || []).map(r => ({
-      id: r.id,
-      role: r.role,
-      text: r.text,
-      stockData: r.has_stock_analysis ? JSON.parse(r.stock_data) : null,
-      docInfo: r.has_document ? JSON.parse(r.doc_info) : null,
-      timestamp: r.created_at
-    }));
-    res.json({ messages });
-  });
-});
-
-app.delete('/api/sessions/:id', (req, res) => {
-  const sessionId = req.params.id;
-  db.run('DELETE FROM messages WHERE session_id = ?', [sessionId]);
-  db.run('DELETE FROM chat_sessions WHERE id = ?', [sessionId]);
-  res.json({ message: 'Session deleted successfully.' });
-});
-
-app.delete('/api/sessions/:id/clear', (req, res) => {
-  const sessionId = req.params.id;
-  db.run('DELETE FROM messages WHERE session_id = ?', [sessionId]);
-  db.run('UPDATE chat_sessions SET title = "New Chat", updated_at = CURRENT_TIMESTAMP WHERE id = ?', [sessionId]);
-  res.json({ message: 'Session history cleared.' });
-});
-
-// --- UNIFIED CHAT ENDPOINT ---
-app.post('/api/chat', authenticateToken, async (req, res) => {
-  const { message, session_id, history = [], doc_context, stock_symbol, persona = 'assistant' } = req.body;
-
-  if (!message) {
-    return res.status(400).json({ error: 'Message content is required.' });
-  }
-
-  let activeSessionId = session_id;
-  const userId = req.user ? req.user.id : null;
-
-  // Ensure active session
-  if (!activeSessionId) {
-    activeSessionId = uuidv4();
-    const title = message.slice(0, 32) + (message.length > 32 ? '...' : '');
-    db.run('INSERT INTO chat_sessions (id, user_id, title) VALUES (?, ?, ?)', [activeSessionId, userId, title]);
-  }
-
-  // Stock Analysis if requested or detected in message (e.g. "analyze AAPL" or stock symbol specified)
-  let stockContext = null;
-  let stockSymbolToAnalyze = stock_symbol;
-  if (!stockSymbolToAnalyze) {
-    const stockMatch = message.match(/(?:analyze|stock|ticker)\s+([A-Za-z0-9\.\-]+)/i);
-    if (stockMatch) {
-      stockSymbolToAnalyze = stockMatch[1];
-    }
-  }
-
-  if (stockSymbolToAnalyze) {
-    try {
-      stockContext = await analyzeStock(stockSymbolToAnalyze);
-    } catch (e) {
-      console.warn(`Stock lookup warning for ${stockSymbolToAnalyze}:`, e.message);
-    }
-  }
-
-  // Document Context
-  let docContext = null;
-  if (doc_context && doc_context.text) {
-    docContext = doc_context;
-  }
-
-  // Save User Message
-  const userMsgId = uuidv4();
-  db.run(
-    'INSERT INTO messages (id, session_id, role, text, has_document, doc_info) VALUES (?, ?, ?, ?, ?, ?)',
-    [userMsgId, activeSessionId, 'user', message, docContext ? 1 : 0, docContext ? JSON.stringify({ filename: docContext.originalName }) : null]
-  );
-
-  // Call AI Service
-  const reply = await generateAiResponse({
-    message,
-    history,
-    docContext,
-    stockContext,
-    persona
-  });
-
-  // Save Assistant Message
-  const assistantMsgId = uuidv4();
-  db.run(
-    'INSERT INTO messages (id, session_id, role, text, has_stock_analysis, stock_data) VALUES (?, ?, ?, ?, ?, ?)',
-    [assistantMsgId, activeSessionId, 'assistant', reply, stockContext ? 1 : 0, stockContext ? JSON.stringify(stockContext) : null]
-  );
-
-  db.run('UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [activeSessionId]);
-
-  res.json({
-    reply,
-    session_id: activeSessionId,
-    stock_analysis: stockContext,
-    doc_attached: docContext ? docContext.originalName : null
-  });
-});
-
-app.get('/api/health', (req, res) => {
-  res.json({
-    name: 'AXON AI Engine Backend',
-    status: 'online',
-    version: '1.0.0',
-    database: 'SQLite',
-    services: ['Auth (JWT)', 'Doc Parsing (PDF/DOCX/TXT/CSV)', 'Stock Analyzer (Yahoo Finance)', 'AI Completions']
-  });
-});
-
-app.listen(PORT, () => {
-  console.log(`🚀 AXON Server listening on http://localhost:${PORT}`);
-});
+const express=require('express'),cors=require('cors'),helmet=require('helmet'),rateLimit=require('express-rate-limit'),multer=require('multer'),bcrypt=require('bcryptjs'),path=require('path'),fs=require('fs/promises'),os=require('os');
+const {randomUUID}=require('crypto');
+const {connect,User,Session,Document,mongoose}=require('./db/init');
+const {secret,issueToken,requireAuth}=require('./middleware/auth');
+const {parseDocument}=require('./services/docParser');
+const {analyzeStock}=require('./services/stockAnalyzer');
+const {generateAiResponse}=require('./services/aiService');
+const app=express();
+const origins=(process.env.CORS_ORIGINS||'http://localhost:5173').split(',').map(x=>x.trim()).filter(Boolean);
+app.use(helmet(),cors({origin:(origin,cb)=>cb(null,!origin||origins.includes(origin)),methods:['GET','POST','DELETE'],allowedHeaders:['Content-Type','Authorization']}));
+app.use(express.json({limit:'64kb'}));
+app.use('/api',rateLimit({windowMs:60000,limit:120,standardHeaders:true,legacyHeaders:false}));
+const authLimit=rateLimit({windowMs:15*60000,limit:15,standardHeaders:true,legacyHeaders:false});
+const costly=rateLimit({windowMs:60000,limit:10,standardHeaders:true,legacyHeaders:false,keyGenerator:req=>req.user.id});
+const route=fn=>(req,res,next)=>Promise.resolve(fn(req,res,next)).catch(next);
+const clean=(v,max)=>typeof v==='string'?v.trim().slice(0,max):'';
+const account=u=>({id:u.id,username:u.username,email:u.email});
+const owned=req=>({id:req.params.id,user_id:req.user.id});
+const notFound=res=>res.status(404).json({error:'Session not found'});
+const upload=multer({dest:os.tmpdir(),limits:{fileSize:10*1024*1024,files:1},fileFilter:(req,file,cb)=>{const ext=path.extname(file.originalname).toLowerCase();cb(null,['.pdf','.docx','.txt','.csv'].includes(ext));}});
+app.post('/api/auth/register',authLimit,route(async(req,res)=>{
+ const username=clean(req.body.username,60),email=clean(req.body.email,254).toLowerCase(),password=req.body.password;
+ if(!/^[a-zA-Z0-9_.-]{3,60}$/.test(username)||!/^\S+@\S+\.\S+$/.test(email)||typeof password!=='string'||password.length<10||Buffer.byteLength(password)>72)return res.status(400).json({error:'Use a 3–60 character username, valid email and password of 10–72 bytes.'});
+ try{const u=await User.create({id:randomUUID(),username,usernameKey:username.toLowerCase(),email,password_hash:await bcrypt.hash(password,12)});res.status(201).json({token:issueToken(u),user:account(u)});}catch(e){if(e.code===11000)return res.status(409).json({error:'Username or email already registered'});throw e;}
+}));
+app.post('/api/auth/login',authLimit,route(async(req,res)=>{
+ const username=clean(req.body.username,254).toLowerCase(),password=req.body.password;
+ if(!username||typeof password!=='string'||Buffer.byteLength(password)>72)return res.status(400).json({error:'Username and password required.'});
+ const u=await User.findOne(username.includes('@')?{email:username}:{usernameKey:username}).select('+password_hash');
+ if(!u||!await bcrypt.compare(password,u.password_hash))return res.status(401).json({error:'Invalid credentials'});
+ res.json({token:issueToken(u),user:account(u)});
+}));
+app.get('/api/auth/me',requireAuth,route(async(req,res)=>{const u=await User.findOne({id:req.user.id});if(!u)return res.status(401).json({error:'Account not found'});res.json({user:account(u)});}));
+app.get('/api/health',(req,res)=>res.status(mongoose.connection.readyState===1?200:503).json({status:mongoose.connection.readyState===1?'online':'unavailable',database:'MongoDB'}));
+app.get('/api/sessions',requireAuth,route(async(req,res)=>{const persona=clean(req.query.persona,20)||'assistant';const personaFilter=persona==='assistant'?{$or:[{persona:'assistant'},{persona:{$exists:false}}]}:{persona};const sessions=await Session.find({user_id:req.user.id,...personaFilter}).select('-messages -_id -__v').sort({updated_at:-1}).limit(100).lean();res.json({sessions});}));
+app.post('/api/sessions',requireAuth,route(async(req,res)=>{const persona=clean(req.body.persona,20)||'assistant';if(!['assistant','financial','coder','concise'].includes(persona))return res.status(400).json({error:'Invalid AXON persona'});const s=await Session.create({id:randomUUID(),user_id:req.user.id,persona,title:clean(req.body.title,80)||'New Chat',messages:[]});res.status(201).json({id:s.id,title:s.title,persona,created_at:s.created_at});}));
+app.get('/api/sessions/:id',requireAuth,route(async(req,res)=>{const s=await Session.findOne(owned(req)).lean();if(!s)return notFound(res);res.json({messages:s.messages,persona:s.persona||'assistant'});}));
+app.delete('/api/sessions/:id',requireAuth,route(async(req,res)=>{const s=await Session.findOneAndDelete(owned(req));if(!s)return notFound(res);await Document.deleteMany({session_id:s.id,user_id:req.user.id});res.json({message:'Session deleted'});}));
+app.delete('/api/sessions/:id/clear',requireAuth,route(async(req,res)=>{const s=await Session.findOneAndUpdate(owned(req),{$set:{messages:[],title:'New Chat'}});if(!s)return notFound(res);await Document.deleteMany({session_id:s.id,user_id:req.user.id});res.json({message:'Chat cleared'});}));
+app.post('/api/document/upload',requireAuth,costly,upload.single('file'),route(async(req,res)=>{
+ if(!req.file)return res.status(400).json({error:'Upload a PDF, DOCX, TXT or CSV file.'});
+ try{const session_id=clean(req.body.session_id,70)||null;if(session_id&&!await Session.exists({id:session_id,user_id:req.user.id}))return notFound(res);
+ const bytes=await fs.readFile(req.file.path);const ext=path.extname(req.file.originalname).toLowerCase();
+ if((ext==='.pdf'&&!bytes.subarray(0,5).equals(Buffer.from('%PDF-')))||(ext==='.docx'&&!bytes.subarray(0,2).equals(Buffer.from('PK')))||(['.txt','.csv'].includes(ext)&&bytes.includes(0)))return res.status(400).json({error:'File contents do not match its extension'});
+ const parsed=await parseDocument(req.file.path,req.file.originalname);
+ const d=await Document.create({id:randomUUID(),user_id:req.user.id,session_id,originalName:path.basename(req.file.originalname),...parsed});
+ res.json({id:d.id,filename:d.originalName,charCount:d.charCount,type:d.type,preview:d.text.slice(0,300)});
+ }finally{await fs.unlink(req.file.path).catch(()=>{});}
+}));
+app.get('/api/stock/analyze',requireAuth,costly,route(async(req,res)=>{const symbol=clean(req.query.symbol,15).toUpperCase();if(!/^[A-Z0-9.^=-]{1,15}$/.test(symbol))return res.status(400).json({error:'Invalid ticker'});res.json(await analyzeStock(symbol));}));
+app.post('/api/chat',requireAuth,costly,route(async(req,res)=>{
+ const message=clean(req.body.message,8000);if(!message)return res.status(400).json({error:'Message required'});
+ if(!process.env.OPENROUTER_API_KEY)return res.status(503).json({error:'AI provider is not configured'});
+ const id=clean(req.body.session_id,70);let session=id?await Session.findOne({id,user_id:req.user.id}):null;
+ if(id&&!session)return notFound(res);
+ const persona=clean(req.body.persona,20)||'assistant';if(!['assistant','financial','coder','concise'].includes(persona))return res.status(400).json({error:'Invalid AXON persona'});if(!session)session=await Session.create({id:randomUUID(),user_id:req.user.id,persona,title:message.slice(0,40),messages:[]});else if((session.persona||'assistant')!==persona)return res.status(409).json({error:'This chat belongs to another persona. Open it from that persona workspace.'});
+ const docId=clean(req.body.doc_context?.id,70);const doc=docId?await Document.findOne({id:docId,user_id:req.user.id}):null;
+ if(docId&&!doc)return res.status(404).json({error:'Document not found'});
+ if(doc)await Document.updateOne({id:doc.id,user_id:req.user.id},{$set:{session_id:session.id}});
+ const symbol=clean(req.body.stock_symbol,15).toUpperCase();let stockContext=null;
+ if(symbol&&/^[A-Z0-9.^=-]{1,15}$/.test(symbol)){try{stockContext=await analyzeStock(symbol);}catch{/* AI can still answer without stock data */}}
+ const history=session.messages.slice(-12).map(m=>({role:m.role,text:m.text}));
+ const reply=await generateAiResponse({message,history,docContext:doc,stockContext,persona:clean(req.body.persona,20)||'assistant'});
+ const now=new Date();const messages=[{id:randomUUID(),role:'user',text:message,docInfo:doc?{filename:doc.originalName}:null,timestamp:now},{id:randomUUID(),role:'assistant',text:reply,stockData:stockContext,timestamp:new Date()}];
+ const updated=await Session.findOneAndUpdate({id:session.id,user_id:req.user.id},{$push:{messages:{$each:messages,$slice:-200}}});
+ if(!updated)return notFound(res);res.json({reply,session_id:session.id,stock_analysis:stockContext,doc_attached:doc?.originalName||null});
+}));
+app.use((err,req,res,next)=>{console.error('Request failed:',err.name);res.status(err instanceof multer.MulterError?400:500).json({error:err instanceof multer.MulterError?'Upload rejected':'Request failed. Try again.'});});
+async function start(){secret();await connect();const port=process.env.PORT||5000;app.listen(port,'0.0.0.0',()=>console.log('AXON API listening on '+port));}
+if(require.main===module)start().catch(e=>{console.error(e.message);process.exit(1);});
+module.exports={app,start};

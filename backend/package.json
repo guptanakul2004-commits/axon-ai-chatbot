@@ -1,11 +1,12 @@
 {
   "name": "axon-backend",
   "version": "1.0.0",
-  "description": "AXON AI Chatbot Backend with JWT, Doc Parsing, Stock Analysis & SQLite",
+  "description": "AXON MERN chat API",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -15,9 +16,14 @@
     "express": "^4.19.2",
     "jsonwebtoken": "^9.0.2",
     "mammoth": "^1.8.0",
-    "multer": "^1.4.5-lts.1",
+    "multer": "^2.0.2",
     "pdf-parse": "^1.1.1",
-    "sqlite3": "^5.1.7",
-    "yahoo-finance2": "^2.13.0"
+    "yahoo-finance2": "^2.13.0",
+    "mongoose": "^8.9.0",
+    "helmet": "^8.0.0",
+    "express-rate-limit": "^7.5.0"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
   }
 }
