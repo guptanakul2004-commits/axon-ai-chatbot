@@ -15,6 +15,7 @@ export default function App() {
   const [isUploaderOpen, setIsUploaderOpen] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [activeDoc, setActiveDoc] = useState(null);
@@ -55,7 +56,7 @@ export default function App() {
     const token = sessionStorage.getItem('axon_token');
     if (!token || !API_BASE) { setSessions([]); return; }
     try {
-      const res = await fetch(`${API_BASE}/api/sessions`, {
+      const res = await fetch(`${API_BASE}/api/sessions?persona=${encodeURIComponent(persona)}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (res.ok) {
@@ -65,7 +66,7 @@ export default function App() {
     } catch (err) {
       console.error('Failed to load AXON sessions:', err);
     }
-  }, []);
+  }, [persona]);
 
   useEffect(() => {
     fetchSessions();
@@ -78,6 +79,8 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         setActiveSessionId(sessionId);
+        if (data.persona) setPersona(data.persona);
+        setActiveDoc(null);
         setMessages(
           data.messages && data.messages.length > 0
             ? data.messages
@@ -93,6 +96,16 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
+  // Each persona has its own session list and conversation workspace.
+  const handlePersonaChange = (nextPersona) => {
+    if (nextPersona === persona) return;
+    setPersona(nextPersona);
+    setActiveSessionId(null);
+    setActiveDoc(null);
+    setMessages([{ role: 'assistant', text: `You are now in ${nextPersona} workspace. Start a new conversation or open one of its saved chats.` }]);
+    setSidebarOpen(false);
+  };
+
   // Create New Chat
   const handleNewChat = async () => {
     if (!user) { setIsAuthOpen(true); return; }
@@ -104,7 +117,7 @@ export default function App() {
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ title: 'New Chat' })
+        body: JSON.stringify({ title: 'New Chat', persona })
       });
       if (res.ok) {
         const newSess = await res.json();
@@ -296,7 +309,8 @@ export default function App() {
         onClearHistory={handleClearHistory}
         onDeleteSession={handleDeleteSession}
         persona={persona}
-        setPersona={setPersona}
+        onPersonaChange={handlePersonaChange}
+        isCollapsed={sidebarCollapsed}
         user={user}
         onOpenAuth={() => setIsAuthOpen(true)}
         onLogout={handleLogout}
@@ -305,7 +319,10 @@ export default function App() {
 
       <div className="chat-main">
         <Header
-          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          onToggleSidebar={() => {
+            if (window.matchMedia('(max-width: 768px)').matches) setSidebarOpen(v => !v);
+            else setSidebarCollapsed(v => !v);
+          }}
           activeSessionTitle={activeTitle}
           persona={persona}
           user={user}
