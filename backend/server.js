@@ -33,9 +33,9 @@ app.post('/api/auth/login',authLimit,route(async(req,res)=>{
 }));
 app.get('/api/auth/me',requireAuth,route(async(req,res)=>{const u=await User.findOne({id:req.user.id});if(!u)return res.status(401).json({error:'Account not found'});res.json({user:account(u)});}));
 app.get('/api/health',(req,res)=>res.status(mongoose.connection.readyState===1?200:503).json({status:mongoose.connection.readyState===1?'online':'unavailable',database:'MongoDB'}));
-app.get('/api/sessions',requireAuth,route(async(req,res)=>{const sessions=await Session.find({user_id:req.user.id}).select('-messages -_id -__v').sort({updated_at:-1}).limit(100).lean();res.json({sessions});}));
-app.post('/api/sessions',requireAuth,route(async(req,res)=>{const s=await Session.create({id:randomUUID(),user_id:req.user.id,title:clean(req.body.title,80)||'New Chat',messages:[]});res.status(201).json({id:s.id,title:s.title,created_at:s.created_at});}));
-app.get('/api/sessions/:id',requireAuth,route(async(req,res)=>{const s=await Session.findOne(owned(req)).lean();if(!s)return notFound(res);res.json({messages:s.messages});}));
+app.get('/api/sessions',requireAuth,route(async(req,res)=>{const persona=clean(req.query.persona,20)||'assistant';const sessions=await Session.find({user_id:req.user.id,persona}).select('-messages -_id -__v').sort({updated_at:-1}).limit(100).lean();res.json({sessions});}));
+app.post('/api/sessions',requireAuth,route(async(req,res)=>{const persona=clean(req.body.persona,20)||'assistant';if(!['assistant','financial','coder','concise'].includes(persona))return res.status(400).json({error:'Invalid AXON persona'});const s=await Session.create({id:randomUUID(),user_id:req.user.id,persona,title:clean(req.body.title,80)||'New Chat',messages:[]});res.status(201).json({id:s.id,title:s.title,persona,created_at:s.created_at});}));
+app.get('/api/sessions/:id',requireAuth,route(async(req,res)=>{const s=await Session.findOne(owned(req)).lean();if(!s)return notFound(res);res.json({messages:s.messages,persona:s.persona||'assistant'});}));
 app.delete('/api/sessions/:id',requireAuth,route(async(req,res)=>{const s=await Session.findOneAndDelete(owned(req));if(!s)return notFound(res);await Document.deleteMany({session_id:s.id,user_id:req.user.id});res.json({message:'Session deleted'});}));
 app.delete('/api/sessions/:id/clear',requireAuth,route(async(req,res)=>{const s=await Session.findOneAndUpdate(owned(req),{$set:{messages:[],title:'New Chat'}});if(!s)return notFound(res);await Document.deleteMany({session_id:s.id,user_id:req.user.id});res.json({message:'Chat cleared'});}));
 app.post('/api/document/upload',requireAuth,costly,upload.single('file'),route(async(req,res)=>{
@@ -54,7 +54,7 @@ app.post('/api/chat',requireAuth,costly,route(async(req,res)=>{
  if(!process.env.OPENROUTER_API_KEY)return res.status(503).json({error:'AI provider is not configured'});
  const id=clean(req.body.session_id,70);let session=id?await Session.findOne({id,user_id:req.user.id}):null;
  if(id&&!session)return notFound(res);
- if(!session)session=await Session.create({id:randomUUID(),user_id:req.user.id,title:message.slice(0,40),messages:[]});
+ const persona=clean(req.body.persona,20)||'assistant';if(!['assistant','financial','coder','concise'].includes(persona))return res.status(400).json({error:'Invalid AXON persona'});if(!session)session=await Session.create({id:randomUUID(),user_id:req.user.id,persona,title:message.slice(0,40),messages:[]});else if((session.persona||'assistant')!==persona)return res.status(409).json({error:'This chat belongs to another persona. Open it from that persona workspace.'});
  const docId=clean(req.body.doc_context?.id,70);const doc=docId?await Document.findOne({id:docId,user_id:req.user.id}):null;
  if(docId&&!doc)return res.status(404).json({error:'Document not found'});
  if(doc)await Document.updateOne({id:doc.id,user_id:req.user.id},{$set:{session_id:session.id}});
