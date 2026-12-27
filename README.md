@@ -9,8 +9,10 @@ React/Vite frontend, Express/Node REST API and MongoDB/Mongoose for users, priva
 4. In frontend copy .env.example to .env, run `npm ci` then `npm run dev`.
 5. Create a new account; guest chat and document uploads are intentionally disabled to isolate private data.
 
-## Deployment
-Deploy the backend Dockerfile to a Node/container host with a private MongoDB URI and environment secrets. Set CORS_ORIGINS to the precise frontend origin. Build frontend with VITE_API_URL pointing to the HTTPS API host; publish dist to gh-pages. GitHub Pages cannot execute Node. Do not deploy without validating login, chat, ownership and upload limits. No production URL or credentials are assumed.
+## Deployment (Render)
+A root-level `render.yaml` Blueprint defines the Docker-based backend service (`axon-backend`) in Singapore. In Render, create a Blueprint from this repository and provide the `MONGODB_URI` (MongoDB Atlas connection string) and `OPENROUTER_API_KEY` when prompted. Render generates `JWT_SECRET`; do not commit secrets. The Blueprint allows the existing frontend origin `https://axon-ai-frontend.onrender.com` through `CORS_ORIGINS`.
+
+After the backend deploys, copy its HTTPS service URL and set `VITE_API_URL` to that URL in the frontend Render service's environment settings, then trigger a frontend redeploy. The frontend source deliberately does not fall back to localhost in production. If your frontend URL changes, update `CORS_ORIGINS` to the exact origin (no trailing slash). GitHub Pages cannot execute Node; publish only the frontend build there and configure its production API URL separately. Do not call the deployment production-ready until login, persona separation, chat, ownership, document upload and health checks pass.
 
 ## Testing
 Run backend npm test with MONGODB_URI pointing to a disposable database named axon_test. CI starts MongoDB and builds React. Run npm install to regenerate the backend lockfile after dependency changes. Run npm audit and review advisories before release.
